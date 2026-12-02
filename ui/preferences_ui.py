@@ -7,6 +7,7 @@ import bpy
 from bpy.types import AddonPreferences
 from bpy.props import BoolProperty, StringProperty
 from .. import config
+from .. import rainys_repo_deployer
 
 
 def _get_addon_module_name():
@@ -90,6 +91,12 @@ class BBP_AddonPreferences(AddonPreferences):
         box.label(text="About:", icon='INFO')
         box.label(text="BasedBlendfilePacker packs Blender projects for any render farm or pipeline.")
         box.label(text="Upload or transfer packed output to your target environment manually.")
+
+        layout.separator()
+        rainys_repo_deployer.draw_preferences(
+            layout,
+            operator_id="bbp.deploy_rainys_repo",
+        )
 
 
 def _on_default_output_path_update(prefs, context):

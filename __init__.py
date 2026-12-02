@@ -9,7 +9,10 @@ from bpy.utils import register_class
 from .utils import compat
 from . import ops
 from . import ui
-from . import rainys_repo_bootstrap
+from . import rainys_repo_deployer
+
+# Host-unique Deploy operator class returned by rainys_repo_deployer.register()
+_rainys_repo_deploy_op = None
 
 
 def _load_pre_end_taskbar(_dummy):
@@ -133,7 +136,12 @@ def register():
 
     ops.register()
     ui.register()
-    rainys_repo_bootstrap.register()
+
+    # Opt-in Rainy's Extensions Deploy operator (prefs UI only; no auto-run)
+    global _rainys_repo_deploy_op
+    _rainys_repo_deploy_op = rainys_repo_deployer.register(
+        "bbp.deploy_rainys_repo"
+    )
 
     if _load_pre_end_taskbar not in bpy.app.handlers.load_pre:
         bpy.app.handlers.load_pre.append(_load_pre_end_taskbar)
@@ -146,7 +154,9 @@ def unregister():
     if _load_pre_end_taskbar in bpy.app.handlers.load_pre:
         bpy.app.handlers.load_pre.remove(_load_pre_end_taskbar)
 
-    rainys_repo_bootstrap.unregister()
+    global _rainys_repo_deploy_op
+    rainys_repo_deployer.unregister(_rainys_repo_deploy_op)
+    _rainys_repo_deploy_op = None
     ui.unregister()
     ops.unregister()
 
