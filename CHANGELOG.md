@@ -1,3 +1,15 @@
+## [v0.4.0] - 2026-12-02
+
+### Features
+
+- Blend pack: parallel pack-linked workers.
+- Hard pack timeout limit (kills hung Blender subprocesses).
+
+### Internal/Dev
+
+- BAT v2 → 2.2.1.
+- Vendor `rainys_repo_deployer` (replace bootstrap) and add Dependabot + sync workflow
+
 ## [v0.3.0] - 2026-10-07
 
 ### Features
