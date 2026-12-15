@@ -1,3 +1,9 @@
+## [v0.4.1] - 2026-12-15
+
+### Fixes
+
+- Keep copying a live linked `.blend` when a pack-linked/archive library shares the same filename (basename alone no longer treats it as already embedded).
+
 ## [v0.4.0] - 2026-12-02
 
 ### Features
