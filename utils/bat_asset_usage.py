@@ -4,17 +4,17 @@ Replaces the January 2026 fork of BAT v2 alpha (``batter/asset_usage.py``).
 
 Supported Blender targets and BAT backends:
 
-- **4.5 LTS** — BAT v1 wheel (``blender_asset_tracer-1.*.whl``; standalone blend parsing).
-- **5.2 LTS** — BAT v2 wheel (``blender_asset_tracer-2.*.whl``; in-Blender ``file_usage`` API).
+- **4.5 LTS**: BAT v1 wheel (``blender_asset_tracer-1.*.whl``; standalone blend parsing).
+- **5.2 LTS**: BAT v2 wheel (``blender_asset_tracer-2.*.whl``; in-Blender ``file_usage`` API).
 
 Both wheels ship under ``wheels/`` and are loaded at runtime (Flamenco-style), not via ``blender_manifest.toml``, so the same package name can resolve to different versions. When ``defer_to_flamenco_bat`` is on (default) and Flamenco is enabled, BBP loads BAT from Flamenco instead.
 
 Packed datablocks are filtered locally so their filepaths are not copied or treated as missing:
 
 - Classic ``packed_file`` (images/fonts/libs/…), but if any unpacked datablock still needs that path, it stays in the copy set (packed-in-one-lib / unpacked-in-another).
-- Blender 5.0+ pack-linked IDs (``ID.is_linked_packed``) stored in archive libraries (``Library.is_archive`` / ``archive_libraries``) — Outliner “box” icon. Any ID type can be pack-linked (node groups, materials, objects, …); the library filepath is only an origin marker and may be dead while data lives in this .blend. ``report_missing_files`` / ``file_path_foreach`` still emit those paths (same class of false positive as for Essentials).
+- Blender 5.0+ pack-linked IDs (``ID.is_linked_packed``) stored in archive libraries (``Library.is_archive`` / ``archive_libraries``): Outliner “box” icon. Any ID type can be pack-linked (node groups, materials, objects, …); the library filepath is only an origin marker and may be dead while data lives in this .blend. ``report_missing_files`` / ``file_path_foreach`` still emit those paths (same class of false positive as for Essentials). Basename match alone must not drop a distinct live external ``Library`` that shares the same .blend filename.
 
-Session fonts (``bpy.data.fonts``) are always merged into ``find()`` when unpacked and on disk — BAT often omits ``.ttf``/``.otf`` (especially under Windows Fonts).
+Session fonts (``bpy.data.fonts``) are always merged into ``find()`` when unpacked and on disk; BAT often omits ``.ttf``/``.otf`` (especially under Windows Fonts).
 
 Workaround until BAT/core skip pack-linked origin paths in tracing and missing-file reports.
 """
@@ -313,7 +313,7 @@ def _path_variants(filepath: str) -> set[Path]:
 def _embedded_library_index() -> tuple[set[Path], set[str]]:
     """Paths + basenames for libraries whose bytes already live in this .blend.
 
-    BAT often attributes pack-linked .blend origin paths to ``lib=None`` with a dead filepath. Exact path match is brittle; basename match against session archive / pack-linked libs is the reliable signal.
+    BAT often attributes pack-linked .blend origin paths to ``lib=None`` with a dead filepath. Exact path match is preferred; basename is only a hint for those dead origin rows, not a global ignore key when another live external ``Library`` shares the same filename.
     """
     paths: set[Path] = set()
     names: set[str] = set()
@@ -336,8 +336,24 @@ def _embedded_library_index() -> tuple[set[Path], set[str]]:
     return paths, names
 
 
+def _unpacked_library_paths() -> set[Path]:
+    """Path variants for libraries still needed on disk (not packed_file / archive / pack-linked)."""
+    needed: set[Path] = set()
+    for lib in bpy.data.libraries:
+        if _library_is_packed(lib):
+            continue
+        filepath = getattr(lib, "filepath", None) or ""
+        if not filepath or filepath in ("", "<builtin>", "<memory>"):
+            continue
+        needed.update(_path_variants(filepath))
+    return needed
+
+
 def path_is_embedded_library(path: Path | str) -> bool:
-    """True when *path* is a .blend already stored via packed_file / archive / pack-linked."""
+    """True when *path* is a .blend already stored via packed_file / archive / pack-linked.
+
+    Basename match against embedded libs only applies when no live (unpacked) ``Library`` still references that path, otherwise a same-name archive origin + live twin would falsely skip the twin.
+    """
     try:
         p = Path(path)
     except Exception:
@@ -346,13 +362,18 @@ def path_is_embedded_library(path: Path | str) -> bool:
     if not name.endswith(".blend"):
         return False
     paths, names = _embedded_library_index()
-    if name in names:
-        return True
     try:
         resolved = p.resolve()
     except (OSError, RuntimeError, ValueError):
         resolved = p
-    return p in paths or resolved in paths
+    if p in paths or resolved in paths:
+        return True
+    if name in names:
+        live = _unpacked_library_paths()
+        if p in live or resolved in live:
+            return False
+        return True
+    return False
 
 
 def _packed_nonlibrary_paths() -> set[Path]:
@@ -421,11 +442,12 @@ def _filter_packed_usages(
 ) -> dict[Library | None, set[AssetUsage]]:
     """Drop usages whose abspath matches a packed / pack-linked / archive library.
 
-    Keep a path when any unpacked datablock still references it (e.g. font packed in one lib, unpacked in the hero).
+    Keep a path when any unpacked datablock or live external ``Library`` still references it (e.g. font packed in one lib / unpacked in the hero, or same-name .blend archive origin vs live twin).
     """
     embedded_paths, embedded_names = _embedded_library_index()
     packed_assets = _packed_nonlibrary_paths()
     unpacked_needed = _unpacked_nonlibrary_paths()
+    unpacked_libs = _unpacked_library_paths()
 
     filtered: dict[Library | None, set[AssetUsage]] = defaultdict(set)
     skipped = 0
@@ -437,14 +459,15 @@ def _filter_packed_usages(
         for item in items:
             path = item.abspath
             base = _blend_basename(path.name).lower()
-            # Pack-linked origin .blend: BAT often lists these under lib=None with a dead source path.
-            if base.endswith(".blend") and base in embedded_names:
-                skipped += 1
-                continue
             try:
                 resolved = path.resolve()
             except (OSError, RuntimeError, ValueError):
                 resolved = path
+            still_needed_lib = path in unpacked_libs or resolved in unpacked_libs
+            # Pack-linked origin .blend: BAT often lists these under lib=None with a dead source path. Basename alone must not drop a live same-name Library.
+            if base.endswith(".blend") and base in embedded_names and not still_needed_lib:
+                skipped += 1
+                continue
             if path in embedded_paths or resolved in embedded_paths:
                 skipped += 1
                 continue
@@ -596,7 +619,7 @@ def find_blend_asset_usage() -> dict[Library | None, set[AssetUsage]]:
         # Pack-linked IDs are already stored in this .blend (archive libs).
         if _id_is_linked_packed(_id):
             continue
-        # Packed / archive library datablocks — don't require their origin filepath.
+        # Packed / archive library datablocks; don't require their origin filepath.
         if _library_is_packed(id_lib):
             continue
         libs_deps.setdefault(id_lib, set())
